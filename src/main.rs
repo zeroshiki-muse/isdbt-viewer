@@ -197,7 +197,13 @@ fn main() -> Result<()> {
         "isdbt-viewer",
         options,
         Box::new(move |_cc| {
-            Ok(Box::new(app::ViewerApp::new(config, file_mode, hwaccel, audio_delay_ms))
+            Ok(Box::new(app::ViewerApp::new(
+                config,
+                cfg_path.clone(),
+                file_mode,
+                hwaccel,
+                audio_delay_ms,
+            ))
                 as Box<dyn eframe::App>)
         }),
     )

@@ -13,6 +13,8 @@
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+
+use crate::audio::AudioMode;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +38,11 @@ pub struct Config {
     /// Positive delays video (audio heard later than fed). Default 0.
     #[serde(default)]
     pub audio_delay_ms: Option<i64>,
+    /// Audio mode: "stereo" (default, both channels as-is), "main"
+    /// (channel 0 to both ears), or "sub" (channel 1 to both ears).
+    /// GUI changes save back to channels.toml.
+    #[serde(default)]
+    pub audio_mode: Option<String>,
     pub channel: Vec<Channel>,
 }
 
@@ -92,5 +99,50 @@ impl Config {
     /// The dongle tunes ~+75ppm high, so we request lower.
     pub fn tuned_freq_hz(&self, channel: &Channel) -> f64 {
         channel.freq_mhz * 1e6 * (1.0 + self.freq_correction_ppm * 1e-6)
+    }
+
+    /// Write (or update) the `audio_mode = "..."` line in channels.toml,
+    /// preserving the rest of the file byte-for-byte (comments included).
+    /// If no such line exists, insert one after the `hwaccel` line
+    /// (or at the end of the file if there is none).
+    pub fn save_audio_mode(path: &Path, mode: AudioMode) -> Result<()> {
+        let text = fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let want = format!("audio_mode = \"{}\"", mode.as_str());
+        let is_mode_line = |line: &str| {
+            line.trim_start()
+                .strip_prefix("audio_mode")
+                .map(|rest| rest.trim_start().starts_with('='))
+                .unwrap_or(false)
+        };
+        let mut out: Vec<String> = Vec::new();
+        let mut done = false;
+        for line in text.lines() {
+            if !done && is_mode_line(line) {
+                out.push(want.clone());
+                done = true;
+            } else {
+                out.push(line.to_string());
+            }
+        }
+        if !done {
+            let mut inserted = false;
+            let mut out2: Vec<String> = Vec::new();
+            for line in out {
+                out2.push(line.clone());
+                if !inserted && line.trim_start().starts_with("hwaccel") {
+                    out2.push(want.clone());
+                    inserted = true;
+                }
+            }
+            if !inserted {
+                out2.push(want);
+            }
+            out = out2;
+        }
+        let mut text = out.join("\n");
+        text.push('\n');
+        fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
+        Ok(())
     }
 }

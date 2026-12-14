@@ -236,3 +236,103 @@ impl AudioOutput {
         self.skipped.store(0, Ordering::Relaxed);
     }
 }
+
+/// Which audio channel(s) to play.
+///
+/// 1seg bilingual (二重音声) programs carry the main audio on channel 0
+/// and the sub audio on channel 1 of one stereo AAC stream (dual mono);
+/// the two are played together if the stream is passed through as-is.
+/// Stereo programs carry L/R. Default is Stereo (current behaviour).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AudioMode {
+    #[default]
+    Stereo,
+    Main,
+    Sub,
+}
+
+impl AudioMode {
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "stereo" | "" => Some(Self::Stereo),
+            "main" => Some(Self::Main),
+            "sub" => Some(Self::Sub),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stereo => "stereo",
+            Self::Main => "main",
+            Self::Sub => "sub",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Stereo => "ステレオ",
+            Self::Main => "主音声",
+            Self::Sub => "副音声",
+        }
+    }
+
+    /// Route interleaved stereo samples in place. Main duplicates
+    /// channel 0 to both ears, Sub duplicates channel 1; Stereo is a
+    /// no-op. Non-stereo input is left alone. The mapping is per stereo
+    /// frame, so it is safe to apply to any frame-aligned chunk.
+    pub fn apply(&self, samples: &mut [f32], channels: u16) {
+        if channels != 2 {
+            return;
+        }
+        match self {
+            Self::Stereo => {}
+            Self::Main => {
+                for pair in samples.chunks_exact_mut(2) {
+                    pair[1] = pair[0];
+                }
+            }
+            Self::Sub => {
+                for pair in samples.chunks_exact_mut(2) {
+                    pair[0] = pair[1];
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AudioMode;
+
+    #[test]
+    fn mode_routing() {
+        // Synthetic stereo frames: L and R carry distinct values.
+        let frames = [0.1f32, 0.9, -0.2, 0.8, 0.5, -0.5];
+        let mut s = frames.to_vec();
+        AudioMode::Stereo.apply(&mut s, 2);
+        assert_eq!(s, frames);
+        let mut s = frames.to_vec();
+        AudioMode::Main.apply(&mut s, 2);
+        assert_eq!(s, [0.1, 0.1, -0.2, -0.2, 0.5, 0.5]);
+        let mut s = frames.to_vec();
+        AudioMode::Sub.apply(&mut s, 2);
+        assert_eq!(s, [0.9, 0.9, 0.8, 0.8, -0.5, -0.5]);
+        // Mono input is left alone.
+        let mut s = [0.3f32, -0.3];
+        AudioMode::Main.apply(&mut s, 1);
+        assert_eq!(s, [0.3, -0.3]);
+    }
+
+    #[test]
+    fn mode_names() {
+        assert_eq!(AudioMode::from_str("main"), Some(AudioMode::Main));
+        assert_eq!(AudioMode::from_str("SUB"), Some(AudioMode::Sub));
+        assert_eq!(AudioMode::from_str("stereo"), Some(AudioMode::Stereo));
+        assert_eq!(AudioMode::from_str(""), Some(AudioMode::Stereo));
+        assert_eq!(AudioMode::from_str("bogus"), None);
+        assert_eq!(AudioMode::Main.as_str(), "main");
+        assert_eq!(AudioMode::Sub.label(), "副音声");
+        assert_eq!(AudioMode::default(), AudioMode::Stereo);
+    }
+}

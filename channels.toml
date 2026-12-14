@@ -10,6 +10,7 @@ freq_correction_ppm = -75.0
 guard_interval = 0.125
 # Hardware decoding: "none" (default) or "vaapi". CLI --hwaccel overrides this.
 hwaccel = "none"
+audio_mode = "stereo"
 
 [[channel]]
 id = "ch18"

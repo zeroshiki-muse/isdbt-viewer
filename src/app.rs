@@ -22,7 +22,7 @@ use crate::player::VideoScheduler;
 
 use eframe::egui;
 
-use crate::audio::AudioOutput;
+use crate::audio::{AudioMode, AudioOutput};
 use crate::config::{Channel, Config};
 use crate::player::{AudioChunk, HwAccel, Player, PlayerEvent, ServiceInfo, StreamInfo, VideoFrame};
 use crate::receiver::{FileReceiver, Rx1segReceiver, Receiver};
@@ -71,6 +71,11 @@ pub struct ViewerApp {
     audio_tx: Option<Sender<Vec<f32>>>,
     audio_rate: u32,
     audio_channels: u16,
+    /// Which audio channel(s) to play (GUI radio buttons; saved to
+    /// channels.toml on change). Applied per chunk in drain_events.
+    audio_mode: AudioMode,
+    /// channels.toml path, for saving audio_mode changes.
+    config_path: std::path::PathBuf,
     playing: bool,
     file_mode: Option<String>,
 }
@@ -78,6 +83,7 @@ pub struct ViewerApp {
 impl ViewerApp {
     pub fn new(
         config: Arc<Config>,
+        config_path: std::path::PathBuf,
         file_mode: Option<String>,
         hwaccel: HwAccel,
         audio_delay_ms: i64,
@@ -89,6 +95,18 @@ impl ViewerApp {
         // event from the previous player can never reach the GUI.)
         let (event_tx, event_rx) = std::sync::mpsc::sync_channel(32);
         let (audio_ev_tx, audio_ev_rx) = std::sync::mpsc::channel();
+        // Audio mode from channels.toml ("stereo" default); an unknown
+        // value warns and falls back to stereo.
+        let audio_mode = match config.audio_mode.as_deref() {
+            None => AudioMode::default(),
+            Some(s) => match AudioMode::from_str(s) {
+                Some(m) => m,
+                None => {
+                    log::warn!("unknown audio_mode {s:?} in channels.toml, using stereo");
+                    AudioMode::default()
+                }
+            },
+        };
         let mut app = Self {
             config: config.clone(),
             receiver: None,
@@ -129,6 +147,8 @@ impl ViewerApp {
             audio_tx: None,
             audio_rate: 48000,
             audio_channels: 2,
+            audio_mode,
+            config_path,
             playing: false,
             file_mode: file_mode.clone(),
         };
@@ -283,7 +303,7 @@ impl ViewerApp {
     fn drain_events(&mut self, ctx: &egui::Context) {
         // Audio first, always: the audio clock must keep running even
         // while the video scheduler is holding frames.
-        while let Ok(chunk) = self.audio_ev_rx.try_recv() {
+        while let Ok(mut chunk) = self.audio_ev_rx.try_recv() {
             if self.audio_origin.is_none() {
                 if let Some(pts) = chunk.pts {
                     self.audio_origin = Some(pts);
@@ -308,6 +328,11 @@ impl ViewerApp {
                     continue;
                 }
             }
+            // Route the channels: Main duplicates channel 0 to both
+            // ears, Sub duplicates channel 1; Stereo is unchanged.
+            // Applied here (per chunk, frame-aligned) so a GUI switch
+            // takes effect on the next chunk without restarting.
+            self.audio_mode.apply(&mut chunk.samples, self.audio_channels);
             if let Some(tx) = &self.audio_tx {
                 if let Some(csv) = self.chunk_csv.as_mut() {
                     use std::io::Write;
@@ -535,6 +560,20 @@ impl eframe::App for ViewerApp {
                     ui.colored_label(egui::Color32::YELLOW, "○ 同期中…");
                 } else {
                     ui.label("○ 停止中");
+                }
+                ui.separator();
+                ui.label("音声:");
+                for mode in [AudioMode::Main, AudioMode::Sub, AudioMode::Stereo] {
+                    if ui
+                        .radio_value(&mut self.audio_mode, mode, mode.label())
+                        .changed()
+                    {
+                        log::info!("audio mode -> {}", mode.as_str());
+                        if let Err(e) = Config::save_audio_mode(&self.config_path, mode) {
+                            log::warn!("cannot save audio_mode: {e:#}");
+                            self.status = format!("音声モードの保存に失敗: {e:#}");
+                        }
+                    }
                 }
             });
         });
