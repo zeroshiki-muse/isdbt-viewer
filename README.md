@@ -1,32 +1,31 @@
 # isdbt-viewer — 1seg リアルタイム視聴アプリ (Rust)
 
-RTL-SDR + gr-isdbt で受信した 1seg 放送をリアルタイムで表示するアプリ。
+RTL-SDR + gr-isdbt-jp (rx1seg) で受信した 1seg 放送をリアルタイムで表示するアプリ。
 受信部と再生部は分離されており、再生部は MPEG-TS を入力として受け取るだけ
 なので、1seg でも (将来の) フルセグでも同じものが使える。
 
 ## 動作環境
 
-- Ubuntu 26.04 (検証環境): RTL-SDR ドングル、FFmpeg 8.0.1、gr-isdbt が必要
-- gr-isdbt をビルドしたディレクトリ (システム全体へのインストールは不要。
-  アプリが `PYTHONPATH` / `LD_LIBRARY_PATH` を指定してフローグラフを
-  起動する)。場所は次の順に探す:
-  1. 環境変数 `ISDBT_GRISDBT_BUILD` (絶対パスでも、カレントディレクトリ
-     基準の相対パスでも可)
-  2. 実行ファイルからの相対パス: リポジトリの隣に置いた
-     `<repo>/../gr-isdbt/build`、またはリポジトリ内の
-     `<repo>/gr-isdbt/build` (実行ファイルは
+- Ubuntu 26.04 (検証環境): RTL-SDR ドングル、FFmpeg 8.0.1、gr-isdbt-jp 1.1 以降が必要
+- 受信には gr-isdbt-jp の C++ スタンドアロン `rx1seg` を使う (Python は不要)。
+  `rx1seg` は次の順に探す:
+  1. 環境変数 `ISDBT_RX1SEG` (存在するパスのみ有効)
+  2. `PATH` 中の `rx1seg` (gr-isdbt-jp の .deb は `/usr/bin/rx1seg` に入れる)
+  3. 実行ファイルからの相対パス: リポジトリの隣に置いた
+     `<repo>/../gr-isdbt-jp/build/apps/rx1seg`、またはリポジトリ内の
+     `<repo>/gr-isdbt-jp/build/apps/rx1seg` (実行ファイルは
      `<repo>/target/{release,debug}/isdbt-viewer` にあるものとする)
-  3. カレントディレクトリからの相対パス: `gr-isdbt/build`、
-     `../gr-isdbt/build`
-  想定する配置は、2つのリポジトリを並べて置く形:
+  4. カレントディレクトリからの相対パス: `gr-isdbt-jp/build/apps/rx1seg`、
+     `../gr-isdbt-jp/build/apps/rx1seg`
+  想定する配置は、gr-isdbt-jp の .deb をインストールする形。ビルドツリーから
+  使う場合は、2つのリポジトリを並べて置く形:
   ```
   <parent>/
     isdbt-viewer/   (このリポジトリ)
-    gr-isdbt/       (ビルド済み。build/ 以下に lib/ と python/ があること)
+    gr-isdbt-jp/    (ビルド済み。build/apps/rx1seg があること)
   ```
-  どれも見つからない場合はエラーを出して終了するので、そのときは
-  `ISDBT_GRISDBT_BUILD` を設定すること (例:
-  `export ISDBT_GRISDBT_BUILD=/path/to/gr-isdbt/build`)
+  どれも見つからない場合はエラーを出して終了する。旧 Python フローグラフ用の
+  `ISDBT_GRISDBT_BUILD` は不要になった。
 - Rust 1.100.1 (`~/.cargo/bin/cargo`)
 
 ## ビルド
@@ -57,7 +56,7 @@ cargo build --release
 
 デスクトップで使う場合: ターミナルから上記のコマンドで起動する。
 初回起動・チャンネル切替から映像が出るまで 10〜25 秒ほどかかる
-(フローグラフ起動 + TMCC ロック + ストリーム判定のため)。
+(rx1seg 起動 + TMCC ロック + ストリーム判定のため)。
 音声は ALSA の既定出力 (48kHz ステレオ) から出る。
 
 ## VA-API ハードウェア復号 (オプション、既定はソフトウェア復号)
@@ -94,17 +93,19 @@ GI 1/8 を受信側で適用する。
 
 ## 構成
 
-- `src/receiver.rs` — `Receiver` トレイト。v1 の実装 `GrIsdbtReceiver` は
-  GNU Radio フローグラフ (`scripts/rx1seg_live.py`) を子プロセスで起動し、
-  TS を FIFO 経由で渡す。`FileReceiver` はファイル再生用。
+- `src/receiver.rs` — `Receiver` トレイト。`Rx1segReceiver` は
+  gr-isdbt-jp の C++ スタンドアロン `rx1seg` を子プロセスで起動し、
+  TS を FIFO 経由で渡す。TMCC ロックは子プロセスの stdout の
+  `RX1SEG LOCKED` / `RX1SEG UNLOCKED` 行で検出する。
+  `FileReceiver` はファイル再生用。
 - `src/player.rs` — ffmpeg-next で TS を分離・復号。映像 H.264 → RGB24、
   音声 AAC → f32 ステレオ 48kHz。arib クレートで SDT からサービス名を取得し、
   TS バイトを tee して arib パーサにも流す。
 - `src/app.rs` — eframe UI: チャンネル一覧、映像、番組情報、ロック状態、再生/停止。
 - `src/audio.rs` — cpal 音声出力 (失敗時は映像のみで続行)。
-- `scripts/rx1seg_live.py` — ライブ用フローグラフ。FIFO へ出力し、止められるまで
-  動き続ける。親プロセス (Rust) が死んだら自分も終了する
-  (ドングルを掴んだままゾンビ化しないための親監視つき)。
+- `scripts/rx1seg_live.py` — 旧ライブ用フローグラフ (Python)。現在は既定の
+  受信経路としては使われず、リポジトリに残してあるだけ。現行の受信は
+  `rx1seg` (gr-isdbt-jp) による。
 
 ## A/V 同期
 
@@ -139,14 +140,15 @@ GI 1/8 を受信側で適用する。
 - Xvfb など描画が遅い環境では描画速度が律速になることがある
   (フレームは破棄されず、表示が遅れるだけ)。
 
-## gr-isdbt 統合の選択肢 (最終決定は保留)
+## gr-isdbt 統合 (2026-12-15 に C++ スタンドアロンへ切り替え済み)
 
-現状は「Python フローグラフを子プロセスで起動」している。他の選択肢:
+受信は gr-isdbt-jp (日本のテレビ向け派生版) の C++ スタンドアロン
+`rx1seg` を子プロセスで起動する形になった (Python フローグラフからの
+切り替え)。`rx1seg` は gr-isdbt-jp 1.1 の .deb で `/usr/bin/rx1seg`
+に入る。残る選択肢:
 
 - Rust が rtlsdr-nusb 等でドングルを直接開き、IQ をフローグラフの
   file source にパイプする (受信制御を Rust 側に寄せる)。
-- gr-isdbt をシステム全体にインストールし、PYTHONPATH/LD_LIBRARY_PATH
-  の指定を不要にする。
 - 長期的には ISDB-T 復調そのものを Rust で実装する (現状、使える
   Rust クレートは存在しない)。
 
@@ -162,6 +164,8 @@ GI 1/8 を受信側で適用する。
   `examples/rx_1seg_demo.grc` をもとにしたもので、
   **GNU General Public License v3 以降 (GPL-3.0-or-later)**
   の下で配布する。全文は `GPL-3.0.txt` を参照。
+  実行時の受信には gr-isdbt-jp の `rx1seg` (同じく GPL-3.0-or-later、
+  別プロセスとして起動) を使う。詳細は `NOTICE.md` を参照。
 - 依存クレート (`Cargo.toml` 参照) は各クレート独自のライセンスに従う。
 
 詳細は `NOTICE.md` を参照。配布時の注意点 (GPL が付くのは

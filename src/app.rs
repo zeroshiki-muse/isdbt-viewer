@@ -25,7 +25,7 @@ use eframe::egui;
 use crate::audio::AudioOutput;
 use crate::config::{Channel, Config};
 use crate::player::{AudioChunk, HwAccel, Player, PlayerEvent, ServiceInfo, StreamInfo, VideoFrame};
-use crate::receiver::{FileReceiver, GrIsdbtReceiver, Receiver};
+use crate::receiver::{FileReceiver, Rx1segReceiver, Receiver};
 
 pub struct ViewerApp {
     config: Arc<Config>,
@@ -154,7 +154,7 @@ impl ViewerApp {
 
     fn start_channel(&mut self, channel: &Channel) {
         self.stop_playback();
-        let mut receiver = GrIsdbtReceiver::new(self.config.clone());
+        let mut receiver = Rx1segReceiver::new(self.config.clone());
         match receiver.start(channel) {
             Ok(()) => {
                 self.status = format!("受信開始: {} {}", channel.id, channel.name);

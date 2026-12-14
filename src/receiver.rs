@@ -12,10 +12,11 @@
 //! Receiver abstraction.
 //!
 //! The player only consumes MPEG-TS, so the receiver can be swapped without
-//! touching playback: today it is the gr-isdbt GNU Radio flowgraph run as a
-//! child process; tomorrow it could be a native Rust demodulator, another SDR,
-//! or a TS file. (Full-seg later = a different receiver implementation with a
-//! different sample rate and flowgraph; the player stays the same.)
+//! touching playback: today it is the gr-isdbt-jp C++ standalone receiver
+//! (`rx1seg`) run as a child process; tomorrow it could be a native Rust
+//! demodulator, another SDR, or a TS file. (Full-seg later = a different
+//! receiver implementation with a different sample rate and flowgraph; the
+//! player stays the same.)
 
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
@@ -42,82 +43,89 @@ pub trait Receiver: Send {
     fn status(&self) -> String;
 }
 
-/// Find the live flowgraph script.
-fn find_script() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("ISDBT_VIEWER_SCRIPT") {
-        let p = PathBuf::from(p);
-        if p.exists() {
+/// `rx1seg` gains, matching the values the old Python flowgraph
+/// (`scripts/rx1seg_live.py`) hardcoded.
+const RF_GAIN: &str = "10";
+const IF_GAIN: &str = "20";
+const BB_GAIN: &str = "20";
+
+/// Find `name` in `PATH` (the gr-isdbt-jp .deb installs `rx1seg` as
+/// `/usr/bin/rx1seg`).
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join(name);
+        if p.is_file() {
             return Some(p);
         }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let p = PathBuf::from(home).join("isdbt-viewer/scripts/rx1seg_live.py");
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    let p = PathBuf::from("scripts/rx1seg_live.py");
-    if p.exists() {
-        return Some(p);
     }
     None
 }
 
-/// A gr-isdbt build directory: `lib/` and `python/` must exist under it
-/// (the flowgraph is started with `PYTHONPATH={gr}/test_modules:{gr}/python`
-/// and `LD_LIBRARY_PATH={gr}/lib`).
-fn looks_like_grisdbt_build(p: &std::path::Path) -> bool {
-    p.is_dir() && p.join("lib").is_dir() && p.join("python").is_dir()
-}
-
-/// Locate the gr-isdbt build directory, in this order:
+/// Locate the `rx1seg` executable, in this order:
 ///
-/// 1. `ISDBT_GRISDBT_BUILD` if set (absolute, or relative to the current
-///    working directory; used verbatim, as before).
-/// 2. Relative to the executable: `<repo>/../gr-isdbt/build` and
-///    `<repo>/gr-isdbt/build`, where `<repo>` is the repository root derived
-///    from the executable path (`<repo>/target/{release,debug}/isdbt-viewer`).
-///    This covers the layout where the two repositories sit side by side.
-/// 3. Relative to the current working directory: `gr-isdbt/build` and
-///    `../gr-isdbt/build`.
+/// 1. `ISDBT_RX1SEG` if set and the path exists (falls through to the
+///    next candidate if it does not exist).
+/// 2. `rx1seg` in `PATH` (the gr-isdbt-jp .deb installs `/usr/bin/rx1seg`).
+/// 3. Relative to the executable: `<repo>/../gr-isdbt-jp/build/apps/rx1seg`
+///    and `<repo>/gr-isdbt-jp/build/apps/rx1seg`, where `<repo>` is the
+///    repository root derived from the executable path
+///    (`<repo>/target/{release,debug}/isdbt-viewer`). This covers the layout
+///    where the two repositories sit side by side.
+/// 4. Relative to the current working directory:
+///    `gr-isdbt-jp/build/apps/rx1seg` and `../gr-isdbt-jp/build/apps/rx1seg`.
 ///
-/// No personal absolute path is used as a default. If nothing is found,
-/// an error is returned telling the user to set `ISDBT_GRISDBT_BUILD`.
-fn find_grisdbt_build() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("ISDBT_GRISDBT_BUILD") {
+/// No personal absolute path is used as a default. If nothing is found, an
+/// error is returned telling the user to install the gr-isdbt-jp .deb or set
+/// `ISDBT_RX1SEG`.
+fn find_rx1seg() -> Result<PathBuf> {
+    if let Ok(p) = std::env::var("ISDBT_RX1SEG") {
         if !p.is_empty() {
-            return Ok(PathBuf::from(p));
+            let p = PathBuf::from(p);
+            if p.exists() {
+                return Ok(p);
+            }
         }
+    }
+    if let Some(p) = find_in_path("rx1seg") {
+        log::info!("rx1seg: {}", p.display());
+        return Ok(p);
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             // <repo>/target/{release,debug} -> <repo>
             if let Some(repo) = dir.parent().and_then(|p| p.parent()) {
-                candidates.push(repo.join("../gr-isdbt/build"));
-                candidates.push(repo.join("gr-isdbt/build"));
+                candidates.push(repo.join("../gr-isdbt-jp/build/apps/rx1seg"));
+                candidates.push(repo.join("gr-isdbt-jp/build/apps/rx1seg"));
             }
         }
     }
-    candidates.push(PathBuf::from("gr-isdbt/build"));
-    candidates.push(PathBuf::from("../gr-isdbt/build"));
+    candidates.push(PathBuf::from("gr-isdbt-jp/build/apps/rx1seg"));
+    candidates.push(PathBuf::from("../gr-isdbt-jp/build/apps/rx1seg"));
     for c in &candidates {
-        if looks_like_grisdbt_build(c) {
-            log::info!("gr-isdbt build directory: {}", c.display());
+        if c.is_file() {
+            log::info!("rx1seg: {}", c.display());
             return Ok(c.clone());
         }
     }
     anyhow::bail!(
-        "gr-isdbt build directory not found. Set ISDBT_GRISDBT_BUILD to the          directory containing the gr-isdbt build (with lib/ and python/          subdirectories), or place a gr-isdbt checkout next to this          repository (e.g. <parent>/gr-isdbt/build)."
+        "rx1seg not found. Install the gr-isdbt-jp .deb (1.1 or later, which provides \
+         /usr/bin/rx1seg), set ISDBT_RX1SEG to the rx1seg executable, or place a \
+         gr-isdbt-jp checkout next to this repository \
+         (e.g. <parent>/gr-isdbt-jp/build/apps/rx1seg)."
     )
 }
 
-/// gr-isdbt flowgraph run as a child process.
+/// gr-isdbt-jp `rx1seg` run as a child process.
 ///
-/// Spawns `scripts/rx1seg_live.py`, which writes TS to a FIFO. The Python
-/// process owns the RTL-SDR via osmosdr; this side only reads the FIFO.
-/// TMCC lock is detected by watching the child's stdout/stderr for "TMCC OK".
-pub struct GrIsdbtReceiver {
+/// Spawns `rx1seg`, which writes TS to a FIFO. The C++ process owns the
+/// RTL-SDR via osmosdr; this side only reads the FIFO. TMCC lock is
+/// detected by watching the child's stdout/stderr for `RX1SEG LOCKED`
+/// (`RX1SEG UNLOCKED` clears it again, so the state tracks the current
+/// reception instead of latching). Note the demodulator also prints
+/// `TMCC OK` lines; those are not used for lock detection.
+pub struct Rx1segReceiver {
     config: Arc<Config>,
     child: Option<Child>,
     fifo: Option<PathBuf>,
@@ -126,7 +134,7 @@ pub struct GrIsdbtReceiver {
     counter: u64,
 }
 
-impl GrIsdbtReceiver {
+impl Rx1segReceiver {
     pub fn new(config: Arc<Config>) -> Self {
         Self {
             config,
@@ -147,8 +155,10 @@ impl GrIsdbtReceiver {
             let reader = BufReader::new(stream);
             for line in reader.lines() {
                 let Ok(line) = line else { break };
-                if line.contains("TMCC OK") {
+                if line.contains("RX1SEG LOCKED") {
                     locked.store(true, Ordering::SeqCst);
+                } else if line.contains("RX1SEG UNLOCKED") {
+                    locked.store(false, Ordering::SeqCst);
                 }
                 let mut log = log_lines.lock().unwrap();
                 log.push_back(line);
@@ -160,10 +170,10 @@ impl GrIsdbtReceiver {
     }
 }
 
-impl Receiver for GrIsdbtReceiver {
+impl Receiver for Rx1segReceiver {
     fn start(&mut self, channel: &Channel) -> Result<()> {
         self.stop();
-        let script = find_script().context("rx1seg_live.py not found")?;
+        let rx1seg = find_rx1seg().context("rx1seg not found")?;
         self.counter += 1;
         let fifo = std::env::temp_dir().join(format!(
             "isdbt-viewer-{}-{}.fifo",
@@ -181,33 +191,26 @@ impl Receiver for GrIsdbtReceiver {
         let freq = self.config.tuned_freq_hz(channel).round() as u64;
         let cp = self.config.guard_interval.to_string();
 
-        // gr-isdbt build directory: ISDBT_GRISDBT_BUILD first, then
-        // relative candidates next to the repository (see find_grisdbt_build).
-        let gr = find_grisdbt_build()?;
-        let python_path = format!("{}/test_modules:{}/python", gr.display(), gr.display());
-        let mut ld_path = format!("{}/lib", gr.display());
-        if let Ok(old) = std::env::var("LD_LIBRARY_PATH") {
-            if !old.is_empty() {
-                ld_path = format!("{ld_path}:{old}");
-            }
-        }
-
         log::info!(
-            "starting flowgraph: freq={freq} cp={cp} fifo={} gr-isdbt={}",
-            fifo.display(),
-            gr.display()
+            "starting rx1seg: rx1seg={} freq={freq} cp={cp} fifo={}",
+            rx1seg.display(),
+            fifo.display()
         );
-        let mut child = Command::new("python3")
-            .arg(&script)
+        let mut child = Command::new(&rx1seg)
+            .arg("--cp")
+            .arg(&cp)
+            .arg("--gain")
+            .arg(RF_GAIN)
+            .arg("--if-gain")
+            .arg(IF_GAIN)
+            .arg("--bb-gain")
+            .arg(BB_GAIN)
             .arg(freq.to_string())
-            .arg(cp)
             .arg(&fifo)
-            .env("PYTHONPATH", python_path)
-            .env("LD_LIBRARY_PATH", ld_path)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("failed to spawn rx1seg_live.py")?;
+            .context("failed to spawn rx1seg")?;
 
         if let Some(out) = child.stdout.take() {
             Self::drain_stream(out, self.locked.clone(), self.log_lines.clone());
@@ -246,7 +249,7 @@ impl Receiver for GrIsdbtReceiver {
     }
 }
 
-impl Drop for GrIsdbtReceiver {
+impl Drop for Rx1segReceiver {
     fn drop(&mut self) {
         self.stop();
     }

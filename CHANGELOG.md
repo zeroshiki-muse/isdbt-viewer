@@ -2,6 +2,19 @@
 
 時系列で、新しいものが上に来る。現在の使い方は `README.md` を参照。
 
+## ライブ受信を gr-isdbt-jp の rx1seg に切り替え (2026-12-15)
+
+### 変更
+- ライブ受信部を Python フローグラフ (`scripts/rx1seg_live.py` を子プロセスで起動、PYTHONPATH/LD_LIBRARY_PATH を指定) から、gr-isdbt-jp の C++ スタンドアロン `rx1seg` の起動に切り替えた (`receiver.rs` の `GrIsdbtReceiver` → `Rx1segReceiver`)。
+- `rx1seg` の探索順: `ISDBT_RX1SEG` → `PATH` 中の `rx1seg` (gr-isdbt-jp 1.1 の .deb は `/usr/bin/rx1seg`) → 実行ファイル相対の `../gr-isdbt-jp/build/apps/rx1seg` / `gr-isdbt-jp/build/apps/rx1seg` → カレント相対の同パス。`ISDBT_GRISDBT_BUILD` は不要になった。
+- TMCC ロック検出を、子プロセス stdout の `TMCC OK` 監視 (ラッチ式) から `RX1SEG LOCKED` / `RX1SEG UNLOCKED` 行の監視 (現在状態を反映) に切り替えた。
+- `scripts/rx1seg_live.py` はリポジトリに残してあるが、既定の受信経路としては使われなくなった。
+
+### 検証 (2026-12-15)
+- 録画 ch27 TS のヘッドレス復号: 424 フレーム (従来通り)。
+- ライブ ch27 25 秒: 6,637 パケット、同期率 100%、locked=true。`/usr/bin/rx1seg` (1.1-1 の .deb) を使用。
+- Xvfb 下の GUI: ch27 表示 (15fps、●ロック)、ch27→ch25 切替 (日テレ表示、●ロック)、ch27→ch26 切替は受信開始するが映像なし・同期中のまま — ch26 (NHK E) は深夜帯の放送休止中で信号自体がないため (スペクトル確認済み)。切替の不具合ではない。
+
 ## 公開 (2026-12-15)
 
 GitHub (zeroshiki-muse/isdbt-viewer) に最初のコミットとして公開した。

@@ -9,7 +9,7 @@
 // env_logger); those libraries remain under their own licenses.
 // See NOTICE.md.
 
-//! isdbt-viewer: watch Japanese 1seg (ISDB-T) live via RTL-SDR + gr-isdbt.
+//! isdbt-viewer: watch Japanese 1seg (ISDB-T) live via RTL-SDR + gr-isdbt-jp (rx1seg).
 //!
 //! Modes:
 //!   isdbt-viewer                          GUI (live, pick a channel)
@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use config::Config;
 use player::{HwAccel, Player, PlayerEvent};
-use receiver::{GrIsdbtReceiver, Receiver};
+use receiver::{Rx1segReceiver, Receiver};
 
 fn main() -> Result<()> {
     env_logger::init();
@@ -206,7 +206,7 @@ fn main() -> Result<()> {
 
 fn print_help() {
     eprintln!(
-        "isdbt-viewer: watch Japanese 1seg live (RTL-SDR + gr-isdbt)\n\
+        "isdbt-viewer: watch Japanese 1seg live (RTL-SDR + gr-isdbt-jp (rx1seg))\n\
          \n\
          Usage:\n\
          \x20 isdbt-viewer                       GUI, live (pick a channel)\n\
@@ -312,7 +312,7 @@ fn live_decode_mode(
         "channel {} {} ({} MHz) hwaccel={hwaccel:?}",
         channel.id, channel.name, channel.freq_mhz
     );
-    let mut receiver = GrIsdbtReceiver::new(config.clone());
+    let mut receiver = Rx1segReceiver::new(config.clone());
     receiver.start(&channel)?;
     let url = receiver.ts_url().context("no TS url")?;
     let (tx, rx) = mpsc::sync_channel::<PlayerEvent>(1024);
@@ -320,7 +320,7 @@ fn live_decode_mode(
     let mut player = Player::start(url, 48000, 2, true, hwaccel, tx, atx);
     let cpu_start = process_cpu_seconds();
     let wall_start = Instant::now();
-    // Live startup is slow (flowgraph start + TMCC lock + ffmpeg probe
+    // Live startup is slow (receiver start + TMCC lock + ffmpeg probe
     // take 10-25 s before the first frame), so `secs` counts video after
     // the first frame, with a 60 s overall cap for the wait.
     let overall_deadline = wall_start + Duration::from_secs(60);
@@ -425,14 +425,14 @@ fn live_test_mode(ch_id: &str, secs: f64, channels_arg: Option<&str>) -> Result<
         "channel {} {} ({} MHz)",
         channel.id, channel.name, channel.freq_mhz
     );
-    let mut receiver = GrIsdbtReceiver::new(config.clone());
+    let mut receiver = Rx1segReceiver::new(config.clone());
     receiver.start(&channel)?;
     let url = receiver.ts_url().context("no TS url")?;
     println!("receiving from {url} for {secs}s ...");
     // Opening a FIFO for read blocks until a writer opens it. If the
-    // flowgraph dies during startup (e.g. a script error) the open would
+    // receiver dies during startup the open would
     // hang forever, so do it on a thread with a timeout and report the
-    // flowgraph's stderr log (captured by the receiver) on failure.
+    // receiver.s stderr log (captured by the receiver) on failure.
     let (open_tx, open_rx) = mpsc::channel();
     let url_clone = url.clone();
     std::thread::spawn(move || {
@@ -448,7 +448,7 @@ fn live_test_mode(ch_id: &str, secs: f64, channels_arg: Option<&str>) -> Result<
         Err(_) => {
             let log = receiver.status();
             receiver.stop();
-            anyhow::bail!("timed out waiting for flowgraph to open FIFO; receiver log:\n{log}");
+            anyhow::bail!("timed out waiting for receiver to open FIFO; receiver log:\n{log}");
         }
     };
     let deadline = Instant::now() + Duration::from_secs_f64(secs);
@@ -523,7 +523,7 @@ fn sync_log_mode(
         "channel {} {} ({} MHz) hwaccel={hwaccel:?} audio_delay_ms={audio_delay_ms} measuring {secs}s after first frame",
         channel.id, channel.name, channel.freq_mhz
     );
-    let mut receiver = GrIsdbtReceiver::new(config.clone());
+    let mut receiver = Rx1segReceiver::new(config.clone());
     receiver.start(&channel)?;
     let url = receiver.ts_url().context("no TS url")?;
     let (tx, rx) = mpsc::sync_channel::<PlayerEvent>(1024);
