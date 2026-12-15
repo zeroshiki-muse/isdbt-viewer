@@ -35,6 +35,40 @@ cd ~/isdbt-viewer
 cargo build --release
 ```
 
+## インストール
+
+```sh
+cd ~/isdbt-viewer
+make install   # ~/.local/bin に入る (sudo 不要)
+```
+
+`make install` は次を入れる:
+
+- バイナリ: `~/.local/bin/isdbt-viewer`
+- ランチャー: `~/.local/share/applications/isdbt-viewer.desktop`
+- アイコン: `~/.local/share/icons/hicolor/scalable/apps/isdbt-viewer.svg`
+- 設定: `~/.local/bin/channels.toml` (初回のみ。2回目以降は上書きしないため、画面で保存した音声モード等の設定が消えない。リポジトリ側の channels.toml を更新した場合は手でコピーすること)
+
+なお、インストール先の channels.toml は tv-viewer と共有される (同じパス)。tv-viewer の channels.toml は [[web]] を追加した上位互換で、isdbt-viewer は [[web]] を無視して読めるため、どちらが入っていても isdbt-viewer は動く。
+
+インストール後はアプリメニューから「isdbt-viewer」(1seg ビューア) を選んで起動できる。`~/.local/bin` が PATH に入っていない場合は、再ログインするか `~/.profile` を確認すること。
+
+システム全体に入れる場合 (sudo が必要):
+
+```sh
+sudo make install PREFIX=/usr/local
+```
+
+アンインストール:
+
+```sh
+make uninstall   # PREFIX/DESTDIR を指定した場合は同じものを付けること
+```
+
+アンインストールしても `channels.toml`（GUIで保存した音声モード等の設定）は残ります。不要な場合は手動で削除してください。
+
+パッケージング用にステージングする場合: `make install DESTDIR=/tmp/stage`
+
 ## 起動方法
 
 ```sh
@@ -54,7 +88,7 @@ cargo build --release
 ./target/release/isdbt-viewer --live-decode ch27 20
 ```
 
-デスクトップで使う場合: ターミナルから上記のコマンドで起動する。
+デスクトップで使う場合: `make install` 後はアプリメニューから「isdbt-viewer」を選んで起動できる。ターミナルから上記のコマンドで起動することもできる。
 初回起動・チャンネル切替から映像が出るまで 10〜25 秒ほどかかる
 (rx1seg 起動 + TMCC ロック + ストリーム判定のため)。
 音声は ALSA の既定出力 (48kHz ステレオ) から出る。

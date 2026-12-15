@@ -2,6 +2,38 @@
 
 時系列で、新しいものが上に来る。現在の使い方は `README.md` を参照。
 
+## .desktop ファイルと make install の追加 (2026-12-15)
+
+### 調査
+- 起動が面倒 (毎回 `cargo run --release` やパス指定が必要) だったため、
+  アプリメニューから起動できるよう .desktop ファイルと `make install` を追加した。
+- Exec は PATH 上のバイナリ名 `isdbt-viewer` (個人パスを直書きしない)。
+  アイコンは同梱の SVG (青いテレビ + 再生三角) とした。
+  freedesktop のストックアイコン名ではなく同梱にしたのは、テレビアプリらしい
+  独自アイコンにするため。
+
+### 変更
+- `isdbt-viewer.desktop` (リポジトリルート)、`assets/isdbt-viewer.svg`、
+  `Makefile` を追加。`make install` はバイナリ → `$(PREFIX)/bin`、
+  .desktop → `$(PREFIX)/share/applications`、アイコン →
+  `$(PREFIX)/share/icons/hicolor/scalable/apps`、channels.toml →
+  バイナリの隣に置く。PREFIX の既定は `~/.local` (sudo 不要)、DESTDIR 対応。
+  `make uninstall`、`make check` (desktop-file-validate)、`make clean` も用意。
+- `channels.toml` はインストール時に無ければコピーするだけ (上書きしない。
+  GUI で保存した音声モード等の設定を残すため)。`make uninstall` は
+  channels.toml を残す (当初は削除する実装だったが、GUI 保存の設定を
+  消してしまうため修正した)。
+- README のインストール手順を `make install` 中心に書き直した
+  (`cargo install` / シンボリックリンクの記述を置き換え)。
+
+### 検証 (2026-12-15)
+- `desktop-file-validate` をパス (リポジトリ内とインストール済みの両方)。
+- Xvfb 下で `gtk-launch isdbt-viewer` → 起動し、ch27 NHK G をライブ受信
+  (ロック、320x180 15fps、音声あり)。スクリーンショットで映像を確認。
+- 録画 ch27 TS のヘッドレス復号: 424 フレーム (従来通り)。
+- `make uninstall` / `make install DESTDIR=/tmp/stage` のステージング /
+  再インストールを確認。
+
 ## 主音声/副音声の切り替え (2026-12-15)
 
 ### 調査
